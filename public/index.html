@@ -372,6 +372,9 @@ const store = {
       const inv = await this.fb.ref('invites/' + inviteKey(this.user.email)).once('value').then(s => s.val()).catch(() => null);
       if (inv){ try { await this.fb.ref('roles/' + this.user.uid).set(inv); await this.fb.ref('requests/' + this.user.uid).remove().catch(() => {}); this.role = inv; } catch(e){ console.warn('invite', e); } }
     }
+    if (!this.role && Object.values(roles).includes('admin')){   // účty zakládá správce ve Firebase → bez schvalování jako Čtenář
+      try { await this.fb.ref('roles/' + this.user.uid).set('viewer'); await this.fb.ref('requests/' + this.user.uid).remove().catch(() => {}); this.role = 'viewer'; } catch(e){ console.warn('auto viewer', e); }
+    }
     if (!this.role){
       const noAdmin = !Object.values(roles).includes('admin');
       await this.fb.ref('requests/' + this.user.uid).set({ email: this.user.email, at: new Date().toISOString() }).catch(() => {});
@@ -495,13 +498,12 @@ function showAuth(mode, opt = {}){
         <button class="btn" type="submit">${reg ? 'Vytvořit účet' : 'Přihlásit'}</button>
       </form>
       <div id="authMsg" class="small" style="min-height:1.2em;margin:.5rem 0;color:var(--crit)"></div>
-      <div class="row small" style="justify-content:space-between">
-        <a href="#" id="authSwitch">${reg ? 'Mám účet – přihlásit' : 'Nemám účet – vytvořit'}</a>
-        ${reg ? '' : '<a href="#" id="authReset">Zapomenuté heslo</a>'}
+      <div class="row small" style="justify-content:flex-end">
+        ${reg ? '<a href="#" id="authSwitch">Mám účet – přihlásit</a>' : '<a href="#" id="authReset">Zapomenuté heslo</a>'}
       </div>
-      <p class="small muted" style="margin-top:1rem">Nový účet musí schválit správce (Plant Manager).</p>
+      <p class="small muted" style="margin-top:1rem">Účet zakládá správce (Plant Manager). Nemáte-li přístup, napište mu.</p>
     </div>`;
-    el.querySelector('#authSwitch').onclick = ev => { ev.preventDefault(); showAuth(reg ? 'login' : 'register'); };
+    const sw = el.querySelector('#authSwitch'); if (sw) sw.onclick = ev => { ev.preventDefault(); showAuth('login'); };
     const rs = el.querySelector('#authReset');
     if (rs) rs.onclick = async ev => { ev.preventDefault(); const em = el.querySelector('[name=email]').value.trim(); const m = el.querySelector('#authMsg');
       if (!em){ m.textContent = 'Zadej e-mail a klikni znovu.'; return; }

@@ -3,7 +3,7 @@
     "roles": {
       ".read": "auth != null",
       "$uid": {
-        ".write": "auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || (auth.uid === $uid && !root.child('roles').exists() && newData.val() === 'admin') || (auth.uid === $uid && !data.exists() && auth.token.email != null && root.child('invites').child(auth.token.email.toLowerCase().replace('.', ',')).val() === newData.val()))",
+        ".write": "auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || (auth.uid === $uid && !root.child('roles').exists() && newData.val() === 'admin') || (auth.uid === $uid && !data.exists() && auth.token.email != null && root.child('invites').child(auth.token.email.toLowerCase().replace('.', ',')).val() === newData.val()) || (auth.uid === $uid && !data.exists() && root.child('roles').exists() && newData.val() === 'viewer'))",
         ".validate": "!newData.exists() || newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'viewer'"
       }
     },
