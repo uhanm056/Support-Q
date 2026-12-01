@@ -1004,6 +1004,53 @@ function monthsCard(sel){
     </table></div>
     <p class="small muted" style="margin:.5rem 0 0">Součet všech dní kalendářního měsíce (týdny přes přelom měsíce se rozdělí). Odhad nedokončeného měsíce = zbývající dny podle posledního úplného týdne. Porovnání jen mezi dvěma úplnými měsíci.</p></div>`;
 }
+// Měsíc: skutečnost × predikce podle plánu výroby (jen dny, pro které je nahraný plán výroby)
+function monthVsPlan(mk){
+  const days = Array.from({ length: daysInMonth(mk) }, (_, i) => `${mk}-${String(i + 1).padStart(2, '0')}`);
+  const planned = days.filter(d => CFG.plan[d]), unplanned = days.filter(d => !CFG.plan[d]);
+  if (!planned.length) return null;
+  const rows = allRows(), actDay = d => costRows(rows.filter(r => r.d === d));
+  const byP = {}, weeks = [];
+  for (const wk of [...new Set(planned.map(isoWeek))].sort()){
+    const ds = weekDates(wk), inM = ds.filter(d => d.startsWith(mk) && CFG.plan[d]);
+    const M = weekModel(wk);
+    let pe = 0, ae = 0;
+    for (const x of M.lines){
+      const pw = projectWeek(x.p, wk), fd = (forwardData(wk, [pw])[0] || {}).days || [];
+      ds.forEach((d, i) => { if (!inM.includes(d) || !fd[i]) return; const r = rateAt(x.p, d), v = fd[i].d * 12 * r.rd + fd[i].n * (4 * r.rd + 8 * r.rn); pe += v; (byP[x.p] = byP[x.p] || { p: x.p, pe: 0, ae: 0 }).pe += v; });
+    }
+    for (const x of M.oh){ const v = x.predE / 7 * inM.length; pe += v; (byP[x.p] = byP[x.p] || { p: x.p, pe: 0, ae: 0 }).pe += v; }
+    for (const d of inM){ ae += actDay(d); rows.filter(r => r.d === d).forEach(r => { (byP[r.p] = byP[r.p] || { p: r.p, pe: 0, ae: 0 }).ae += rowCost(r); }); }
+    weeks.push({ wk, n: inM.length, from: inM[0], to: inM.at(-1), pe, ae, cov: inM.filter(d => META.cov.includes(d)).length });
+  }
+  const covered = planned.filter(d => META.cov.includes(d));
+  return { mk, planned, unplanned, covered, weeks, byP: Object.values(byP), pe: weeks.reduce((a, w) => a + w.pe, 0), ae: weeks.reduce((a, w) => a + w.ae, 0),
+    unE: unplanned.reduce((a, d) => a + actDay(d), 0), total: costRows(rows.filter(r => r.d.startsWith(mk))) };
+}
+function monthPlanCard(mk){
+  const X = monthVsPlan(mk);
+  if (!X) return `<div class="card"><h2>📊 ${monthName(mk)} – skutečnost × predikce</h2><p class="muted">Pro tento měsíc není nahraný plán výroby, predikci nelze spočítat.</p></div>`;
+  const d = X.ae - X.pe, r = X.pe ? d / X.pe : 0, cls = r > .05 ? 'bad' : r < -.05 ? 'good' : 'ok';
+  const top = [...X.byP].map(x => ({ ...x, d: x.ae - x.pe })).filter(x => Math.abs(x.d) >= 100).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
+  const mx = Math.max(1, ...top.map(x => Math.abs(x.d)));
+  const rng = ds => ds.length ? `${fmtD(ds[0])}–${fmtD(ds.at(-1))}` : '';
+  return `<div class="card"><h2>📊 ${monthName(mk)} – skutečnost × predikce podle plánu výroby</h2>
+    <div class="hero" style="margin-top:.6rem">
+      <div class="hc hc-pred"><div class="hc-l">Predikce <span>podle plánu výroby</span></div><div class="hc-big">${fmtKc(X.pe)}</div><div class="hc-s">${X.planned.length} dní s plánem (${rng(X.planned)})</div></div>
+      <div class="hc hc-${cls === 'bad' ? 'bad' : 'act'}"><div class="hc-l">Skutečnost <span>stejné dny</span></div><div class="hc-big">${fmtKc(X.ae)}</div><div class="hc-s">z docházky${X.covered.length < X.planned.length ? ` · docházka jen ${X.covered.length}/${X.planned.length} dní` : ''}</div></div>
+      <div class="hc hc-${cls === 'bad' ? 'bad' : cls === 'good' ? 'act' : 'sq'}"><div class="hc-l">Rozdíl <span>skutečnost − predikce</span></div><div class="hc-big">${sgn(d)}</div><div class="hc-s">${(d > 0 ? '+' : '') + fmt(r * 100, 1)} % · ${d > 0 ? 'dráž než predikce' : d < 0 ? 'levněji než predikce' : 'přesně podle predikce'}</div></div>
+    </div>
+    <div class="pverdict v-${cls === 'bad' ? 'bad' : cls === 'good' ? 'good' : 'ok'}">Celkem za ${monthName(mk)}: <b>${fmtKc(X.total)}</b>.
+      ${X.unplanned.length ? `Z toho <b>${fmtKc(X.unE)}</b> připadá na ${X.unplanned.length} dní bez plánu výroby (${rng(X.unplanned)}) – ty v porovnání nejsou.` : 'Plán výroby pokrývá celý měsíc.'}</div>
+    <div class="two">
+      <div><h3>Po týdnech</h3><div class="tbl-wrap"><table class="ptab"><thead><tr><th>Týden</th><th class="num">Predikce</th><th class="num">Skutečnost</th><th class="num">Rozdíl</th></tr></thead>
+        <tbody>${X.weeks.map(w => `<tr><td><b>${cw(w.wk)}</b><div class="small muted">${fmtD(w.from)}–${fmtD(w.to)} · ${w.n} dní${w.cov < w.n ? ` · docházka ${w.cov}/${w.n}` : ''}</div></td><td class="num">${fmtKc(w.pe)}</td><td class="num">${fmtKc(w.ae)}</td><td class="num">${diffChip(w.ae - w.pe, w.pe)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td><b>Celkem</b></td><td class="num"><b>${fmtKc(X.pe)}</b></td><td class="num"><b>${fmtKc(X.ae)}</b></td><td class="num">${diffChip(d, X.pe)}</td></tr></tfoot></table></div></div>
+      <div><h3>Největší rozdíly po projektech</h3><div class="tbl-wrap"><table class="ptab"><thead><tr><th>Projekt</th><th class="num">Predikce</th><th class="num">Skutečnost</th><th class="num">Rozdíl</th></tr></thead>
+        <tbody>${top.map(x => `<tr><td><b>${esc(pname(x.p) || x.p)}</b><div class="small muted mono">${esc(x.p)}</div></td><td class="num">${fmtKc(x.pe)}</td><td class="num">${fmtKc(x.ae)}</td><td class="num">${diffChip(x.d, x.pe || 1)}${diffBar(x.d, mx)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Žádné výrazné rozdíly.</td></tr>'}</tbody></table></div></div>
+    </div>
+    <p class="small muted" style="margin:.5rem 0 0">Predikce = to, co by Support Q stál podle plánu výroby (lidé na směnu × dny s výrobou, režie × dny) se sazbami projektů. Porovnávají se jen dny, pro které je nahraný plán výroby.</p></div>`;
+}
 function renderPrehled(){
   const months = monthsList();
   const el = $('prehledBody');
@@ -1064,6 +1111,7 @@ function renderPrehled(){
       <div class="card kpi"><div class="lbl">Objednávky v riziku</div><div class="val">${META.orders.length ? risk : '–'}</div><div class="sub">${META.orders.length ? `<span class="tag ${risk ? 'crit' : 'good'}">${risk ? 'PŘEČERPÁNÍ' : 'OK'}</span> rychlé čerpání: ${fast}` : 'zatím žádné objednávky'}</div></div>
     </div>
     ${monthsCard(mk)}
+    ${monthPlanCard(mk)}
     ${kontrola}
     <div class="card"><h2>Projekty – ${monthName(mk)}</h2>
     <div class="tbl-wrap" style="max-height:none"><table class="ptab">
@@ -1078,7 +1126,7 @@ function renderPrehled(){
     <p class="small muted" style="margin:.5rem 0 0">Poslední týden = ${cur ? cw(cur) : 'poslední úplný týden'} proti ${prev ? cw(prev) : 'předchozímu'}. Rozpis po týdnech, noční podíl a graf jsou v režimu <a href="#" data-vmode="prehled|1">Podrobně</a>.</p></div>`;
     return;
   }
-  el.innerHTML = `${segCtl('prehled')}${monthsCard(mk)}
+  el.innerHTML = `${segCtl('prehled')}${monthsCard(mk)}${monthPlanCard(mk)}
   <div class="grid-kpi">
     <div class="card kpi"><div class="lbl">Hodiny – ${monthName(mk)}</div><div class="val">${fmt(mSum.t)}</div>
       <div class="sub">den ${fmt(mSum.dh)} · noc ${fmt(mSum.nh)} · pokryto <b>${cov}/${dim}</b> dní${cov < dim ? ' <span class="tag warn">NEÚPLNÝ</span>' : ''}</div></div>
