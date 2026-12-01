@@ -135,6 +135,8 @@ table.avg-tab td:first-child{font-weight:600}table.avg-tab td .tag{margin-top:.1
 .dbars{display:inline-flex;align-items:flex-end;gap:2px;height:26px;vertical-align:middle}.dbars i{width:9px;background:var(--navy);border-radius:2px 2px 0 0;opacity:.85}
 .dbars.big{height:44px}.dbars.big i{width:16px}
 .share{display:inline-block;width:120px;height:9px;background:var(--line);border-radius:5px;vertical-align:middle;overflow:hidden}.share i{display:block;height:100%;background:var(--navy)}
+.share.est{opacity:.35;margin-top:3px;display:block}.share.est i{background:var(--navy)}
+tr.sel-row td{background:color-mix(in srgb,var(--info) 10%,transparent)}
 .cost-m{font-family:var(--f-mono);font-weight:700;color:var(--navy)}
 [data-theme="dark"] .cost-m{color:#8DB8F0}
 [data-theme="dark"] .cost-s{color:#8DB8F0}
@@ -979,6 +981,29 @@ const segCtl = k => `<div class="trend-bar" style="justify-content:flex-end"><di
 document.addEventListener('click', e => { const b = e.target.closest('[data-vmode]'); if (!b) return; e.preventDefault(); const [k, v] = b.dataset.vmode.split('|'); UI.vmode[k] = v === '1'; try { localStorage.setItem('sq_vmode_' + k, v); } catch(_){} if (k === 'tydny') renderTydny(); else renderPrehled(); });
 // mini sloupcový graf hodin po dnech (Po–Ne)
 function dayBars(vals, max){ return `<span class="dbars">${vals.map((v, i) => `<i title="${['Po','Út','St','Čt','Pá','So','Ne'][i]}: ${fmt(v)} h" style="height:${v ? Math.max(8, v / (max || 1) * 100) : 0}%"></i>`).join('')}</span>`; }
+// Celkové náklady za kalendářní měsíc (sečteno ze všech dní měsíce) + odhad, pokud měsíc není celý
+function monthTotal(mk){
+  const rows = allRows().filter(r => r.d.startsWith(mk)), cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk);
+  const e = costRows(rows), t = rows.reduce((a, r) => a + r.t, 0), fc = cov < dim && mk === monthsList().at(-1) ? monthForecast(mk) : null;   // odhad jen u rozpracovaného (posledního) měsíce
+  return { mk, e, t, cov, dim, full: cov >= dim, est: fc ? e + fc.e : null };
+}
+function monthsCard(sel){
+  const M = monthsList().map(monthTotal).filter(x => x.e > 0 || x.cov);
+  if (!M.length) return '';
+  const mx = Math.max(1, ...M.map(x => x.est || x.e)), tot = M.reduce((a, x) => a + x.e, 0), totH = M.reduce((a, x) => a + x.t, 0);
+  return `<div class="card"><h2>💶 Náklady po měsících</h2>
+    <div class="tbl-wrap" style="max-height:none"><table class="ptab">
+      <thead><tr><th>Měsíc</th><th class="num">Náklady celkem</th><th></th><th class="num">Hodiny</th><th class="num">Dní v datech</th><th class="num">Proti předch. měsíci</th></tr></thead>
+      <tbody>${M.map((x, i) => { const pv = i > 0 && M[i - 1].full && x.full ? M[i - 1].e : null, d = pv != null ? x.e - pv : null;
+        return `<tr${x.mk === sel ? ' class="sel-row"' : ''}><td><b>${monthName(x.mk)}</b>${x.full ? '' : x.est ? ' <span class="tag warn">PROBÍHÁ</span>' : ' <span class="tag neutral">NEÚPLNÁ DATA</span>'}</td>
+        <td class="num"><div class="e">${fmtKc(x.e)}</div>${x.est ? `<div class="h">odhad celý měsíc ≈ ${fmtKc(x.est)}</div>` : ''}</td>
+        <td style="width:28%"><span class="share" style="width:100%"><i style="width:${x.e / mx * 100}%"></i></span>${x.est ? `<span class="share est" style="width:100%"><i style="width:${x.est / mx * 100}%"></i></span>` : ''}</td>
+        <td class="num">${fmt(x.t)} h</td><td class="num">${x.cov}/${x.dim}</td>
+        <td class="num">${d == null ? '<span class="muted">–</span>' : `<span class="tag ${d > 0 ? 'crit' : 'good'}">${sgn(d)}</span><div class="small muted">${(d > 0 ? '+' : '') + fmt(d / pv * 100, 1)} %</div>`}</td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td><b>Celkem za období</b></td><td class="num"><div class="e">${fmtKc(tot)}</div></td><td></td><td class="num">${fmt(totH)} h</td><td></td><td></td></tr></tfoot>
+    </table></div>
+    <p class="small muted" style="margin:.5rem 0 0">Součet všech dní kalendářního měsíce (týdny přes přelom měsíce se rozdělí). Odhad nedokončeného měsíce = zbývající dny podle posledního úplného týdne. Porovnání jen mezi dvěma úplnými měsíci.</p></div>`;
+}
 function renderPrehled(){
   const months = monthsList();
   const el = $('prehledBody');
@@ -1038,6 +1063,7 @@ function renderPrehled(){
       <div class="card kpi"><div class="lbl">Hodin na osobu / týden</div><div class="val">${fmt(hpwM, 1)}</div><div class="sub"><span class="tag ${HRM.cls}">${HRM.label}</span> norma Ø ${HC_NORM} h</div></div>
       <div class="card kpi"><div class="lbl">Objednávky v riziku</div><div class="val">${META.orders.length ? risk : '–'}</div><div class="sub">${META.orders.length ? `<span class="tag ${risk ? 'crit' : 'good'}">${risk ? 'PŘEČERPÁNÍ' : 'OK'}</span> rychlé čerpání: ${fast}` : 'zatím žádné objednávky'}</div></div>
     </div>
+    ${monthsCard(mk)}
     ${kontrola}
     <div class="card"><h2>Projekty – ${monthName(mk)}</h2>
     <div class="tbl-wrap" style="max-height:none"><table class="ptab">
@@ -1052,7 +1078,7 @@ function renderPrehled(){
     <p class="small muted" style="margin:.5rem 0 0">Poslední týden = ${cur ? cw(cur) : 'poslední úplný týden'} proti ${prev ? cw(prev) : 'předchozímu'}. Rozpis po týdnech, noční podíl a graf jsou v režimu <a href="#" data-vmode="prehled|1">Podrobně</a>.</p></div>`;
     return;
   }
-  el.innerHTML = `${segCtl('prehled')}
+  el.innerHTML = `${segCtl('prehled')}${monthsCard(mk)}
   <div class="grid-kpi">
     <div class="card kpi"><div class="lbl">Hodiny – ${monthName(mk)}</div><div class="val">${fmt(mSum.t)}</div>
       <div class="sub">den ${fmt(mSum.dh)} · noc ${fmt(mSum.nh)} · pokryto <b>${cov}/${dim}</b> dní${cov < dim ? ' <span class="tag warn">NEÚPLNÝ</span>' : ''}</div></div>
@@ -1336,6 +1362,7 @@ function renderTrend(){
   <div class="verdict v-${verdict.cls}">
     <div><div class="v-wk">${cw(wk)} · ${fmtD(weekDates(wk)[0])}–${fmtDY(weekDates(wk)[6])}${C.full ? '' : ` · neúplný (${C.cov}/7 dní)`}</div><div class="v-t">${verdict.t}</div></div>
     <div class="v-cost"><div class="v-wk">Náklady ${cw(wk)}</div><div class="v-t">${fmtKc(C.e)}</div></div>
+    ${(() => { const mk = weekDates(wk)[6].slice(0, 7), x = monthTotal(mk); return `<div class="v-cost"><div class="v-wk">${monthName(mk)} ${x.full ? 'celkem' : `dosud (${x.cov}/${x.dim} dní)`}</div><div class="v-t">${fmtKc(x.e)}</div>${x.est ? `<div class="v-wk">odhad ≈ ${fmtKc(x.est)}</div>` : ''}</div>`; })()}
     <div class="v-s">${verdict.s}</div>
   </div>
   <div class="kt-grid ${det ? '' : 'kt4'}">${tilesShow.join('')}</div>
