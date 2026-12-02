@@ -988,23 +988,34 @@ function monthTotal(mk){
   return { mk, e, t, cov, dim, full: cov >= dim, est: fc ? e + fc.e : null };
 }
 function monthsCard(sel){
-  const M = monthsList().map(monthTotal).filter(x => x.e > 0 || x.cov);
-  if (!M.length) return '';
-  const mx = Math.max(1, ...M.map(x => x.est || x.e)), tot = M.reduce((a, x) => a + x.e, 0), totH = M.reduce((a, x) => a + x.t, 0);
-  return `<div class="card"><h2>💶 Náklady po měsících</h2>
+  const INV = CFG.invoices || {};
+  const all = [...new Set([...monthsList(), ...Object.keys(INV)])].sort().map(mk => {
+    const a = monthTotal(mk), iv = INV[mk] && INV[mk].total != null ? +INV[mk].total : null;
+    const val = iv != null ? iv : a.full ? a.e : (a.est || null);
+    const src = iv != null ? 'inv' : a.full ? 'att' : a.est ? 'est' : 'part';
+    return { ...a, iv, val, src, chk: iv != null && a.full ? iv - a.e : null };
+  }).filter(x => x.val);
+  if (!all.length) return '';
+  const showAll = !!UI.monthsAll, M = showAll ? all : all.slice(-13);
+  const mx = Math.max(1, ...M.map(x => x.val));
+  const SRC = { inv:'<span class="tag info">FAKTURA SQ</span>', att:'<span class="tag neutral">DOCHÁZKA</span>', est:'<span class="tag warn">ODHAD</span>' };
+  const years = [...new Set(all.map(x => x.mk.slice(0, 4)))].map(y => { const ms = all.filter(x => x.mk.startsWith(y)); return { y, n: ms.length, t: ms.reduce((a, x) => a + x.val, 0) }; });
+  return `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>💶 Náklady po měsících</h2>${all.length > 13 ? `<a href="#" data-monthsall="1" class="small">${showAll ? 'jen posledních 13 měsíců' : `zobrazit všech ${all.length} měsíců`}</a>` : ''}</div>
     <div class="tbl-wrap" style="max-height:none"><table class="ptab">
-      <thead><tr><th>Měsíc</th><th class="num">Náklady celkem</th><th></th><th class="num">Hodiny</th><th class="num">Dní v datech</th><th class="num">Proti předch. měsíci</th></tr></thead>
-      <tbody>${M.map((x, i) => { const pv = i > 0 && M[i - 1].full && x.full ? M[i - 1].e : null, d = pv != null ? x.e - pv : null;
-        return `<tr${x.mk === sel ? ' class="sel-row"' : ''}><td><b>${monthName(x.mk)}</b>${x.full ? '' : x.est ? ' <span class="tag warn">PROBÍHÁ</span>' : ' <span class="tag neutral">NEÚPLNÁ DATA</span>'}</td>
-        <td class="num"><div class="e">${fmtKc(x.e)}</div>${x.est ? `<div class="h">odhad celý měsíc ≈ ${fmtKc(x.est)}</div>` : ''}</td>
-        <td style="width:28%"><span class="share" style="width:100%"><i style="width:${x.e / mx * 100}%"></i></span>${x.est ? `<span class="share est" style="width:100%"><i style="width:${x.est / mx * 100}%"></i></span>` : ''}</td>
-        <td class="num">${fmt(x.t)} h</td><td class="num">${x.cov}/${x.dim}</td>
-        <td class="num">${d == null ? '<span class="muted">–</span>' : `<span class="tag ${d > 0 ? 'crit' : 'good'}">${sgn(d)}</span><div class="small muted">${(d > 0 ? '+' : '') + fmt(d / pv * 100, 1)} %</div>`}</td></tr>`; }).join('')}</tbody>
-      <tfoot><tr><td><b>Celkem za období</b></td><td class="num"><div class="e">${fmtKc(tot)}</div></td><td></td><td class="num">${fmt(totH)} h</td><td></td><td></td></tr></tfoot>
+      <thead><tr><th>Měsíc</th><th class="num">Náklady</th><th style="width:30%"></th><th>Zdroj</th><th class="num">Proti předch. měsíci</th><th class="num">Kontrola faktura × docházka</th></tr></thead>
+      <tbody>${M.map(x => { const k = all.indexOf(x), pv = k > 0 && all[k - 1].mk === prevMonth(x.mk) ? all[k - 1] : null, d = pv && x.src !== 'est' ? x.val - pv.val : null;
+        return `<tr${x.mk === sel ? ' class="sel-row"' : ''}><td><b>${monthName(x.mk)}</b></td>
+        <td class="num"><div class="e">${x.src === 'est' ? '≈ ' : ''}${fmtKc(x.val)}</div>${x.src === 'est' ? `<div class="h">dosud ${fmtKc(x.e)} (${x.cov}/${x.dim} dní)</div>` : ''}</td>
+        <td><span class="share" style="width:100%"><i style="width:${x.val / mx * 100}%;${x.src === 'est' ? 'opacity:.45' : ''}"></i></span></td>
+        <td>${SRC[x.src] || ''}</td>
+        <td class="num">${d == null ? '<span class="muted">–</span>' : `<span class="tag ${d > pv.val * .05 ? 'crit' : d < -pv.val * .05 ? 'good' : 'neutral'}">${sgn(d)}</span><div class="small muted">${(d > 0 ? '+' : '') + fmt(d / pv.val * 100, 1)} %</div>`}</td>
+        <td class="num">${x.chk == null ? '<span class="muted">–</span>' : Math.abs(x.chk) < 1 ? '<span class="tag good">✓ sedí</span>' : `<span class="tag warn">${sgn(x.chk)}</span>`}</td></tr>`; }).join('')}</tbody>
+      <tfoot>${years.map(y => `<tr><td><b>Rok ${y.y}</b> <span class="small muted">(${y.n} měs.)</span></td><td class="num"><div class="e">${fmtKc(y.t)}</div><div class="h">Ø ${fmtKc(y.t / y.n)} / měsíc</div></td><td colspan="4"></td></tr>`).join('')}</tfoot>
     </table></div>
-    <p class="small muted" style="margin:.5rem 0 0">Součet všech dní kalendářního měsíce (týdny přes přelom měsíce se rozdělí). Odhad nedokončeného měsíce = zbývající dny podle posledního úplného týdne. Porovnání jen mezi dvěma úplnými měsíci.</p></div>`;
+    <p class="small muted" style="margin:.5rem 0 0">Náklady = konečná faktura Support Q, pokud je nahraná; jinak součet z docházky (u rozpracovaného měsíce odhad). Kontrola = faktura − docházka (jen u měsíců s úplnou docházkou). Měsíce bez faktury i docházky (např. červenec) se nezobrazují.</p></div>`;
 }
-// Měsíc: skutečnost × predikce podle plánu výroby (jen dny, pro které je nahraný plán výroby)
+const prevMonth = mk => { const [y, m] = mk.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
+document.addEventListener('click', e => { const a = e.target.closest('[data-monthsall]'); if (!a) return; e.preventDefault(); UI.monthsAll = !UI.monthsAll; renderPrehled(); });
 function monthVsPlan(mk){
   const days = Array.from({ length: daysInMonth(mk) }, (_, i) => `${mk}-${String(i + 1).padStart(2, '0')}`);
   const planned = days.filter(d => CFG.plan[d]), unplanned = days.filter(d => !CFG.plan[d]);
@@ -1050,6 +1061,92 @@ function monthPlanCard(mk){
         <tbody>${top.map(x => `<tr><td><b>${esc(pname(x.p) || x.p)}</b><div class="small muted mono">${esc(x.p)}</div></td><td class="num">${fmtKc(x.pe)}</td><td class="num">${fmtKc(x.ae)}</td><td class="num">${diffChip(x.d, x.pe || 1)}${diffBar(x.d, mx)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Žádné výrazné rozdíly.</td></tr>'}</tbody></table></div></div>
     </div>
     <p class="small muted" style="margin:.5rem 0 0">Predikce = to, co by Support Q stál podle plánu výroby (lidé na směnu × dny s výrobou, režie × dny) se sazbami projektů. Porovnávají se jen dny, pro které je nahraný plán výroby.</p></div>`;
+}
+// ---- Fakturace Support Q (konečná čísla od SQ) – ukládá se do /cfg/invoices (jen správce) ----
+const SK_MONTHS = { 'januar':1,'február':2,'februar':2,'marec':3,'apríl':4,'april':4,'máj':5,'maj':5,'jún':6,'jun':6,'júl':7,'jul':7,'august':8,'september':9,'október':10,'oktober':10,'november':11,'december':12 };
+const skMonth = t => { const k = String(t || '').trim().toLowerCase(); return SK_MONTHS[k] || SK_MONTHS[k.normalize('NFD').replace(/[̀-ͯ]/g, '')] || null; };
+async function parseInvoiceFile(file){
+  if (!/\.xlsx?$/i.test(file.name)) return null;
+  const XLSX = await getXLSX(), wb = XLSX.read(await file.arrayBuffer(), { type:'array' });
+  const months = {};
+  // a) SQ náklady: listy „November 2026“ s hlavičkou „SupportQ náklady 11/2026“, kód projektu ve sloupci C, částka v D
+  for (const n of wb.SheetNames){
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header:1, raw:true, defval:'' });
+    let mk = null;
+    for (const r of rows.slice(0, 15)) for (const c of r){ const m = String(c).match(/SupportQ\s+n[áa]klady\s+(\d{1,2})\/(\d{4})/i); if (m) mk = `${m[2]}-${m[1].padStart(2, '0')}`; }
+    if (!mk) continue;
+    const items = []; let total = null;
+    for (const r of rows){
+      const ci = r.findIndex(c => /^\s*CZ\d{4,6}/.test(String(c)));
+      if (ci >= 0){ const amt = num(r[ci + 1]); if (amt != null) items.push({ code: String(r[ci]).trim().match(/CZ\d+/)[0], label: String(r[ci]).trim(), name: String(r[ci - 1] || '').trim(), amount: amt }); continue; }
+      const si = r.findIndex(c => /^\s*spolu/i.test(String(c))); if (si >= 0 && total == null) total = num(r[si + 1]);
+    }
+    if (items.length) months[mk] = { total: total ?? items.reduce((a, x) => a + x.amount, 0), items, src: file.name };
+  }
+  if (Object.keys(months).length) return { type:'invoice', file: file.name, months };
+  // b) OTHERS – rozpad CZ19016 po měsících
+  for (const n of wb.SheetNames){
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header:1, raw:true, defval:'' });
+    if (!rows.slice(0, 3).some(r => r.some(c => /OTHERS/i.test(String(c))))) continue;
+    const hi = rows.findIndex(r => r.filter(c => skMonth(c)).length >= 3); if (hi < 0) continue;
+    const year = new Date().getFullYear(), cols = rows[hi].map((c, i) => [i, skMonth(c)]).filter(x => x[1]);
+    const out = {};
+    for (const r of rows.slice(hi + 1)){
+      const label = String(r.find(c => typeof c === 'string' && c.trim() && !/^-$/.test(c.trim())) || '').trim(); if (!label || /^s[úu]čet/i.test(label)) continue;
+      for (const [i, mo] of cols){ const v = num(r[i]); if (v){ const mk = `${year}-${String(mo).padStart(2, '0')}`; (out[mk] = out[mk] || []).push({ label, amount: v }); } }
+    }
+    if (Object.keys(out).length) return { type:'invoiceOthers', file: file.name, months: out };
+  }
+  return null;
+}
+function invoicePreview(x, i){
+  const ms = Object.keys(x.months).sort();
+  const body = x.type === 'invoice'
+    ? `<table><thead><tr><th>Měsíc</th><th class="num">Projektů</th><th class="num">Faktura celkem</th></tr></thead><tbody>${ms.map(m => `<tr><td>${monthName(m)}</td><td class="num">${x.months[m].items.length}</td><td class="num"><b>${fmtKc(x.months[m].total)}</b></td></tr>`).join('')}</tbody></table>`
+    : `<table><thead><tr><th>Měsíc</th><th class="num">Položek</th><th class="num">CZ19016 celkem</th></tr></thead><tbody>${ms.map(m => `<tr><td>${monthName(m)}</td><td class="num">${x.months[m].length}</td><td class="num"><b>${fmtKc(x.months[m].reduce((a, y) => a + y.amount, 0))}</b></td></tr>`).join('')}</tbody></table>`;
+  return `<div class="card"><b>📄 ${esc(x.file)} <span class="tag info">${x.type === 'invoice' ? 'FAKTURACE SUPPORT Q' : 'ROZPAD OTHERS (CZ19016)'}</span></b>
+    <div class="tbl-wrap" style="margin-top:.6rem;max-height:320px">${body}</div>
+    ${canCfg() ? '' : '<div class="warnbox">Fakturaci může uložit jen správce.</div>'}
+    <div class="row" style="margin-top:.75rem"><button class="btn" data-commit="${i}" ${canCfg() ? '' : 'disabled'}>Uložit</button><button class="btn secondary" data-drop="${i}">Zahodit</button></div></div>`;
+}
+async function commitInvoice(x){
+  CFG.invoices = CFG.invoices || {};
+  for (const [mk, v] of Object.entries(x.months)){
+    const cur = CFG.invoices[mk] || {};
+    if (x.type === 'invoice') CFG.invoices[mk] = { ...cur, total: v.total, items: v.items, src: v.src, at: new Date().toISOString() };
+    else CFG.invoices[mk] = { ...cur, others: v };
+  }
+  try { await cfgStore.save(); toast('Fakturace uložena'); } catch(e){ toast('Uložení selhalo: ' + e.message); }
+}
+// Kódy, které SQ fakturuje společně (faktura CZ19016 obsahuje i Rework Gaden CZ26081; senioři k projektu)
+const INV_GROUP = { CZ26081:'CZ19016', CZ23042:'CZ19005', CZ25076:'CZ25075' };
+function invoiceCompare(mk){
+  const inv = (CFG.invoices || {})[mk]; if (!inv || !inv.items) return null;
+  const app = {}; allRows().filter(r => r.d.startsWith(mk)).forEach(r => { const k = INV_GROUP[r.p] || r.p; app[k] = (app[k] || 0) + rowCost(r); });
+  const fi = {}; asArr(inv.items).forEach(x => { fi[x.code] = (fi[x.code] || 0) + x.amount; });
+  const codes = [...new Set([...Object.keys(app), ...Object.keys(fi)])].filter(c => (app[c] || 0) || (fi[c] || 0));
+  const rows = codes.map(c => ({ c, app: app[c] || 0, inv: fi[c] || 0, d: (fi[c] || 0) - (app[c] || 0) })).sort((a, b) => b.inv - a.inv);
+  return { inv, rows, appT: rows.reduce((a, x) => a + x.app, 0), invT: inv.total };
+}
+function invoiceCard(mk){
+  const X = invoiceCompare(mk), oth = ((CFG.invoices || {})[mk] || {}).others;
+  if (!X && !oth) return canCfg() ? `<div class="card small muted">🧾 Konečná fakturace Support Q za ${monthName(mk)} zatím není nahraná. Přetáhni soubor „SQ náklady“ (a „Náklady OTHERS“) do Importu – aplikace porovná fakturu s docházkou.</div>` : '';
+  let html = `<div class="card"><h2>🧾 Fakturace Support Q – ${monthName(mk)}</h2>`;
+  if (X){
+    const d = X.invT - X.appT, bad = X.rows.filter(r => Math.abs(r.d) >= 1);
+    html += `<div class="hero" style="margin-top:.6rem">
+      <div class="hc hc-sq"><div class="hc-l">Faktura Support Q</div><div class="hc-big">${fmtKc(X.invT)}</div><div class="hc-s">${esc(X.inv.src || '')}</div></div>
+      <div class="hc hc-pred"><div class="hc-l">Podle docházky <span>v aplikaci</span></div><div class="hc-big">${fmtKc(X.appT)}</div><div class="hc-s">hodiny × sazby projektů</div></div>
+      <div class="hc hc-${Math.abs(d) < 1 ? 'act' : d > 0 ? 'bad' : 'act'}"><div class="hc-l">Rozdíl <span>faktura − docházka</span></div><div class="hc-big">${Math.abs(d) < 1 ? '0 €' : sgn(d)}</div><div class="hc-s">${Math.abs(d) < 1 ? '✓ faktura sedí s docházkou' : `${bad.length} projektů nesedí`}</div></div></div>
+    ${bad.length ? `<div class="tbl-wrap"><table class="ptab"><thead><tr><th>Projekt</th><th class="num">Docházka</th><th class="num">Faktura</th><th class="num">Rozdíl</th></tr></thead><tbody>${bad.map(r => `<tr><td><b>${esc(pname(r.c) || r.c)}</b><div class="small muted mono">${esc(r.c)}</div></td><td class="num">${fmtKc(r.app)}</td><td class="num">${fmtKc(r.inv)}</td><td class="num">${diffChip(r.d, r.app || 1)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="okbox">Všech ${X.rows.length} projektů na faktuře odpovídá hodinám z docházky.</div>`}`;
+  }
+  if (oth){
+    const items = asArr(oth).sort((a, b) => b.amount - a.amount), tot = items.reduce((a, x) => a + x.amount, 0);
+    const flag = l => /everwill|lower|žatec|zatec|armr|sgbx/i.test(l) ? '<span class="tag warn">DODAVATEL – PŘEFAKTUROVAT?</span>' : /gaden|gáden/i.test(l) ? '<span class="tag info">NEUSTADT</span>' : /marquardt/i.test(l) ? '<span class="tag info">PLATÍ MARQUARDT</span>' : '';
+    html += `<h3 style="margin-top:1rem">Rozpad „Others“ (CZ19016) – ${fmtKc(tot)}</h3><div class="tbl-wrap"><table class="ptab"><tbody>${items.map(x => `<tr><td>${esc(x.label)} ${flag(x.label)}</td><td class="num"><b>${fmtKc(x.amount)}</b></td><td style="width:30%"><span class="share" style="width:100%"><i style="width:${x.amount / (items[0].amount || 1) * 100}%"></i></span></td></tr>`).join('')}</tbody></table></div>
+      <p class="small muted" style="margin:.5rem 0 0">Podle poznámek Support Q: sortingy dílů od dodavatelů (Everwill, IP Lower Žatec) jsou podle hodin z reportu – kandidáti na přefakturaci dodavateli; Rework Gaden se fakturuje přes CZ19016.</p>`;
+  }
+  return html + '</div>';
 }
 function renderPrehled(){
   const months = monthsList();
@@ -1111,6 +1208,7 @@ function renderPrehled(){
       <div class="card kpi"><div class="lbl">Objednávky v riziku</div><div class="val">${META.orders.length ? risk : '–'}</div><div class="sub">${META.orders.length ? `<span class="tag ${risk ? 'crit' : 'good'}">${risk ? 'PŘEČERPÁNÍ' : 'OK'}</span> rychlé čerpání: ${fast}` : 'zatím žádné objednávky'}</div></div>
     </div>
     ${monthsCard(mk)}
+    ${invoiceCard(mk)}
     ${monthPlanCard(mk)}
     ${kontrola}
     <div class="card"><h2>Projekty – ${monthName(mk)}</h2>
@@ -1126,7 +1224,7 @@ function renderPrehled(){
     <p class="small muted" style="margin:.5rem 0 0">Poslední týden = ${cur ? cw(cur) : 'poslední úplný týden'} proti ${prev ? cw(prev) : 'předchozímu'}. Rozpis po týdnech, noční podíl a graf jsou v režimu <a href="#" data-vmode="prehled|1">Podrobně</a>.</p></div>`;
     return;
   }
-  el.innerHTML = `${segCtl('prehled')}${monthsCard(mk)}${monthPlanCard(mk)}
+  el.innerHTML = `${segCtl('prehled')}${monthsCard(mk)}${invoiceCard(mk)}${monthPlanCard(mk)}
   <div class="grid-kpi">
     <div class="card kpi"><div class="lbl">Hodiny – ${monthName(mk)}</div><div class="val">${fmt(mSum.t)}</div>
       <div class="sub">den ${fmt(mSum.dh)} · noc ${fmt(mSum.nh)} · pokryto <b>${cov}/${dim}</b> dní${cov < dim ? ' <span class="tag warn">NEÚPLNÝ</span>' : ''}</div></div>
@@ -1788,6 +1886,7 @@ function renderImportPreview(){
   el.innerHTML = UI.pending.map((x, i) => {
     if (x.error) return `<div class="critbox"><b>${esc(x.file)}:</b> ${esc(x.error)}</div>`;
     if (x.type === 'plan') return planPreview(x, i);
+    if (x.type === 'invoice' || x.type === 'invoiceOthers') return invoicePreview(x, i);
     if (x.type === 'hours'){
       const days = daysBetween(x.from, x.to) + 1;
       const existing = [];
@@ -1875,6 +1974,8 @@ function go(view){
 async function handleFiles(files){
   for (const f of files){
     try{
+      const inv = await parseInvoiceFile(f).catch(() => null);
+      if (inv){ UI.pending.push(inv); continue; }
       const pl = await parsePlanFile(f).catch(err => { if (/Plán výroby/.test(err.message)) throw err; return null; });
       if (pl){ UI.pending.push(pl); continue; }
       const rows = await fileToRows(f);
@@ -1888,6 +1989,7 @@ async function handleFiles(files){
 
 async function commitPending(i){
   const x = UI.pending[i]; if (!x) return;
+  if (x.type === 'invoice' || x.type === 'invoiceOthers'){ await commitInvoice(x); UI.pending.splice(i, 1); renderAll(); go('prehled'); return; }
   if (x.type === 'plan'){ await commitPlan(x); UI.pending.splice(i, 1); renderAll(); if (UI.pending.every(y => y.type !== 'plan')) go('plan'); return; }
   if (x.type === 'hours'){
     const touched = new Set();
@@ -2119,13 +2221,14 @@ const DEFAULT_LINEMAP = {
   CZ20032:['ASSEMBLY IP´s (w206)'], CZ23132:['ASSEMBLY IP´s (po455)','ASSEMBLY TOPPER PO45'], CZ26104:['KONTROLA MC + MF (Q-SUPPORT)'],
   CZ22033:['SLUSH 1','SLUSH 2'], CZ25136:['SLUSH 1','SLUSH 2','MANUAL SEWING 1 (AUDI A3)'],
 };
-let CFG = { plan:{}, lineMap:{}, crew:{}, oh:{}, rates:{} };
+let CFG = { plan:{}, lineMap:{}, crew:{}, oh:{}, rates:{}, invoices:{} };
 function normCfg(c){
   c = c || {};
+  const invoices = c.invoices || {};
   const plan = {};
   for (const [d, v] of Object.entries(c.plan || {})) if (v) plan[d] = { src: v.src || '', main: !!v.main, l: asArr(v.l).map(x => asArr(x)).filter(x => x.length === 2) };
   const lineMap = {}; for (const [p, v] of Object.entries(c.lineMap || {})) lineMap[p] = asArr(v);
-  return { plan, lineMap, crew: c.crew || {}, oh: c.oh || {}, rates: c.rates || {} };
+  return { plan, lineMap, crew: c.crew || {}, oh: c.oh || {}, rates: c.rates || {}, invoices };
 }
 const CFG_LS = 'supportq_cfg_v1';
 const cfgStore = {
@@ -2305,9 +2408,9 @@ function sqPlanStatus(wk){
   return new Date() > dl ? { cls:'crit', tag:'CHYBÍ – PO TERMÍNU', txt:`Chybí plán lidí ${cw(wk)} – po termínu (${dlTxt})` } : { cls:'warn', tag:'ČEKÁ', txt:`Plán lidí ${cw(wk)} – termín ${dlTxt}` };
 }
 // Náklady v € podle sazby z objednávky (PO) platné v daný den; bez PO výchozí sazba operátora
-// Fakturační sazby Support Q po projektech (€/h) – z „SQ náklady 2026“, říjen 2026: náklad ÷ hodiny (mix OP 16,5 / Senior 18,5 / Admin 20 / Koord 23 / PM 26 / Resident 44 / Rework Gaden 33).
+// Fakturační sazby Support Q po projektech (€/h) – ověřeno proti faktuře SQ za listopad 2026 (shoda na cent); ostatní projekty 16,5 €/h (mix OP 16,5 / Senior 18,5 / Admin 20 / Koord 23 / PM 26 / Resident 44 / Rework Gaden 33).
 // Support Q neúčtuje příplatek za noc – denní i noční hodina stejnou sazbou.
-const DEFAULT_RATES = { CZ19005:17.26, CZ25075:16.96, CZ19008:23, CZ22009:26, CZ23009:44, CZ26028:20, CZ26029:18.5, CZ26081:33 };
+const DEFAULT_RATES = { CZ19008:23, CZ22009:26, CZ23009:44, CZ26028:20, CZ26029:18.5, CZ26081:33 };
 const projRate = p => CFG.rates && CFG.rates[p] != null ? +CFG.rates[p] : (DEFAULT_RATES[p] != null ? DEFAULT_RATES[p] : null);
 function rateAt(p, d){
   const pr = projRate(p); if (pr != null) return { rd: pr, rn: pr, po: null, src:'sazba projektu' };
