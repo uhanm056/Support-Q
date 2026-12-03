@@ -239,7 +239,7 @@ details summary{cursor:pointer;font-weight:600;margin:.25rem 0}
   </section>
 
   <section data-view="prehled">
-    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn sm" id="exportMonthEml">✉️ Poslat e-mailem</button><button class="btn secondary sm" id="exportMonthXlsx">⬇️ Excel</button><button class="btn secondary sm" id="exportMonth">CSV</button></div></div>
+    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn sm" id="copyMonthMail">📋 Kopírovat do e-mailu</button><button class="btn secondary sm" id="exportMonthEml">✉️ E-mail s přílohou (.eml)</button><button class="btn secondary sm" id="exportMonthXlsx">⬇️ Excel</button><button class="btn secondary sm" id="exportMonth">CSV</button></div></div>
     <div class="chips" id="monthChips"></div>
     <div id="prehledBody"></div>
   </section>
@@ -1764,7 +1764,7 @@ async function monthEml(mk){
   const text = `Dobrý den,\n\nposílám přehled nákladů Support Q za ${monthName(mk)}.\n\nNáklady celkem: ${fmtKc(E)}\nHodiny: ${fmt(H)} h\n${inv && inv.total != null ? 'Faktura Support Q: ' + fmtKc(inv.total) + '\n' : ''}\nNejvětší projekty:\n${top.map(x => `- ${x.name || x.p} (${x.p}): ${fmtKc(x.e)}`).join('\n')}\n\nKompletní rozpis je v příloze (Excel).`;
   const att = { name:`SupportQ_naklady_${mk}.xlsx`, type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: b64bytes(new Uint8Array(monthXlsxBytes(XLSX, mk))) };
   const B = 'sqm' + Date.now().toString(36), A = 'sqn' + Date.now().toString(36), encH = t => '=?UTF-8?B?' + b64utf8(t) + '?=';
-  return { subject, eml: [
+  return { subject, html, text: text.replace(/\\n/g, '\n'), eml: [
     'To: ', `Subject: ${encH(subject)}`, 'X-Unsent: 1', 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${B}"`, '',
     `--${B}`, `Content-Type: multipart/alternative; boundary="${A}"`, '',
     `--${A}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64utf8(text)),
@@ -1772,6 +1772,18 @@ async function monthEml(mk){
     `--${A}--`, '',
     `--${B}`, `Content-Type: ${att.type}; name="${att.name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${att.name}"`, '', wrap76(att.data),
     `--${B}--`, '' ].join('\r\n') };
+}
+// Zkopíruje přehled (formátovaný) do schránky a otevře nový e-mail – stačí Ctrl+V do těla zprávy
+async function copyMonthMail(mk){
+  let m; try { m = await monthEml(mk); } catch(e){ toast('Nepodařilo se připravit text: ' + (e.message || e)); return; }
+  const body = m.html.replace(/^[\s\S]*<body[^>]*>/i, '').replace(/<\/body>[\s\S]*$/i, '');
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([body], { type:'text/html' }), 'text/plain': new Blob([m.text], { type:'text/plain' }) })]);
+  } catch(e){
+    try { await navigator.clipboard.writeText(m.text); } catch(_){ toast('Kopírování do schránky prohlížeč nepovolil.'); return; }
+  }
+  window.location.href = 'mailto:?subject=' + encodeURIComponent(m.subject);
+  toast('Přehled zkopírován ✓ – v novém e-mailu klikni do textu a dej Ctrl+V. Excel stáhni tlačítkem ⬇️ Excel.');
 }
 async function exportMonthEml(mk){
   try { const m = await monthEml(mk); await store.download(`SupportQ_naklady_${mk}.eml`, m.eml); toast('E-mail připraven – otevři soubor .eml v Outlooku, doplň adresu a odešli'); }
@@ -2142,7 +2154,7 @@ $('themeBtn').addEventListener('click', () => {
 try { const th = localStorage.getItem('sq.theme'); if (th) document.documentElement.dataset.theme = th; } catch(e){}
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#exportMonthXlsx,#exportMonthEml,#backupBtn');
+  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#exportMonthXlsx,#exportMonthEml,#copyMonthMail,#backupBtn');
   if (!t) return;
   if (t.id === 'demoDel'){
     if (t.dataset.confirm !== '1'){ t.dataset.confirm = '1'; t.textContent = 'Opravdu smazat ukázková data?'; return; }
@@ -2220,6 +2232,7 @@ document.addEventListener('click', async e => {
   else if (t.id === 'exportMonth'){ exportMonthCsv(); }
   else if (t.id === 'exportMonthXlsx'){ exportMonthXlsx(UI.month); }
   else if (t.id === 'exportMonthEml'){ exportMonthEml(UI.month); }
+  else if (t.id === 'copyMonthMail'){ copyMonthMail(UI.month); }
   else if (t.id === 'backupBtn'){ store.download(`SupportQ_zaloha_${new Date().toISOString().slice(0,10)}.json`, JSON.stringify({ meta: META, rows: ROWS }, null, 1)); }
 });
 let hcTimer = null, hcSaving = Promise.resolve();
