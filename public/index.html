@@ -1698,7 +1698,9 @@ function xlsxBytes(XLSX, r){
 function monthXlsxSheets(mk){
   const rows = allRows().filter(r => r.d.startsWith(mk)), cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk);
   const E = costRows(rows), H = rows.reduce((a, r) => a + r.t, 0), r2 = v => Math.round(v * 100) / 100, r1 = v => Math.round(v * 10) / 10;
-  const wks = [...new Set(rows.map(r => isoWeek(r.d)))].sort();
+  // sloupce po týdnech jen pro celé týdny v měsíci (týdny na přelomu měsíce vynechat – jejich hodiny jsou v celkovém součtu)
+  const wks = [...new Set(rows.map(r => isoWeek(r.d)))].sort().filter(w => weekDates(w).every(d => d.startsWith(mk)));
+  const edge = [...new Set(rows.map(r => r.d))].filter(d => !wks.includes(isoWeek(d))).sort();
   const P = [...new Set(rows.map(r => r.p))].map(p => {
     const pr = rows.filter(r => r.p === p), e = costRows(pr), t = pr.reduce((a, r) => a + r.t, 0);
     const ords = [...new Set(pr.flatMap(r => orderFor(p, r.d).map(o => o.po)))];
@@ -1711,7 +1713,8 @@ function monthXlsxSheets(mk){
     ['Náklady celkem (€)', r2(E)], ['Hodiny celkem', r1(H)], ['z toho denní / noční', `${r1(rows.reduce((a, r) => a + r.dh, 0))} / ${r1(rows.reduce((a, r) => a + r.nh, 0))}`],
     ['Dní v datech', `${cov}/${dim}${cov < dim ? ' (neúplný měsíc)' : ''}`], ['Počet projektů', P.length], ['Průměrná sazba (€/h)', H ? r2(E / H) : ''],
     ...(inv && inv.total != null ? [[], ['Faktura Support Q (€)', r2(inv.total)], ['Rozdíl faktura − docházka (€)', r2(inv.total - (cmp ? cmp.appT : E))]] : []),
-    [], ['Zdroj', 'Docházka Support Q × sazby projektů (aplikace Support Q reporting)'], ['Vytvořeno', new Date().toLocaleString('cs-CZ')],
+    [], ...(edge.length ? [['Týdny v listu Projekty', `${wks.map(cw).join(', ')} (celé týdny); dny na přelomu měsíce (${edge.map(fmtD).join(', ')}) jsou jen v celkovém součtu`]] : []),
+    ['Zdroj', 'Docházka Support Q × sazby projektů (aplikace Support Q reporting)'], ['Vytvořeno', new Date().toLocaleString('cs-CZ')],
   ];
   const projekty = [['Projekt', 'Popis', 'Náklady (€)', 'Hodiny', 'Denní h', 'Noční h', 'Podíl na nákladech (%)', 'Sazba (€/h)', 'Objednávka (PO)', ...wks.map(w => cw(w) + ' h')]]
     .concat(P.map(x => [x.p, x.name, r2(x.e), r1(x.t), r1(x.dh), r1(x.nh), E ? r1(x.e / E * 100) : 0, r2(x.rate), x.ords.join(', ') || 'bez PO', ...x.wk.map(r1)]))
