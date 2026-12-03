@@ -1785,8 +1785,12 @@ async function monthEml(mk){
   const XLSX = (await getXLSXStyled()) || (await getXLSX());
   const rows = allRows().filter(r => r.d.startsWith(mk)), E = costRows(rows), H = rows.reduce((a, r) => a + r.t, 0);
   const cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk), inv = (CFG.invoices || {})[mk], cmp = invoiceCompare(mk);
-  const P = [...new Set(rows.map(r => r.p))].map(p => { const pr = rows.filter(r => r.p === p); return { p, name: pname(p), e: costRows(pr), t: pr.reduce((a, r) => a + r.t, 0) }; }).sort((a, b) => b.e - a.e);
-  const top = P.slice(0, 10), restE = P.slice(10).reduce((a, x) => a + x.e, 0);
+  // stejně jako v Excelu: sloupce jen pro celé týdny v měsíci
+  const wks = [...new Set(rows.map(r => isoWeek(r.d)))].sort().filter(w => weekDates(w).every(d => d.startsWith(mk)));
+  const edge = [...new Set(rows.map(r => r.d))].filter(d => !wks.includes(isoWeek(d))).sort();
+  const wkH = pr => wks.map(w => { const ds = new Set(weekDates(w)); return pr.filter(r => ds.has(r.d)).reduce((a, r) => a + r.t, 0); });
+  const P = [...new Set(rows.map(r => r.p))].map(p => { const pr = rows.filter(r => r.p === p); return { p, name: pname(p), e: costRows(pr), t: pr.reduce((a, r) => a + r.t, 0), wk: wkH(pr) }; }).sort((a, b) => b.e - a.e);
+  const top = P.slice(0, 10), rest = P.slice(10), restE = rest.reduce((a, x) => a + x.e, 0), restW = wks.map((_, i) => rest.reduce((a, x) => a + x.wk[i], 0)), totW = wkH(rows);
   const subject = `Support Q – náklady ${monthName(mk)}`;
   const F = 'font-family:Segoe UI,Arial,sans-serif;', td = (t, al, b) => `<td align="${al || 'left'}" style="${F}font-size:13px;padding:5px 10px;border-bottom:1px solid #E3E7EC;${b ? 'font-weight:bold;' : ''}">${t}</td>`;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:16px;background:#ffffff">
@@ -1799,13 +1803,14 @@ async function monthEml(mk){
       ${inv && inv.total != null ? `<tr>${td('Faktura Support Q')}${td(fmtKc(inv.total), 'right', true)}</tr><tr>${td('Kontrola faktura × docházka')}${td(cmp && Math.abs(cmp.invT - cmp.appT) < 1 ? '<span style="color:#1A9963">✓ sedí</span>' : sgn(inv.total - (cmp ? cmp.appT : E)), 'right')}</tr>` : ''}
     </table>
     <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E3E7EC;min-width:520px">
-      <tr style="background:#DCE6F2">${td('<b>Projekt</b>')}${td('<b>Náklady</b>', 'right')}${td('<b>Hodiny</b>', 'right')}${td('<b>Podíl</b>', 'right')}</tr>
-      ${top.map(x => `<tr>${td(`<b>${esc(x.name || x.p)}</b><br><span style="color:#6B7685;font-size:11px">${esc(x.p)}</span>`)}${td(fmtKc(x.e), 'right', true)}${td(fmt(x.t) + ' h', 'right')}${td(fmt(E ? x.e / E * 100 : 0, 1) + ' %', 'right')}</tr>`).join('')}
-      ${restE ? `<tr>${td(`<span style="color:#6B7685">Ostatní (${P.length - 10} projektů)</span>`)}${td(fmtKc(restE), 'right')}${td('')}${td(fmt(E ? restE / E * 100 : 0, 1) + ' %', 'right')}</tr>` : ''}
-      <tr style="background:#F2F5F9">${td('<b>Celkem</b>')}${td(fmtKc(E), 'right', true)}${td(fmt(H) + ' h', 'right', true)}${td('100 %', 'right')}</tr>
+      <tr style="background:#003B7A">${['Projekt', 'Náklady', 'Hodiny', 'Podíl', ...wks.map(cw)].map((h, j) => `<td align="${j ? 'right' : 'left'}" style="${F}font-size:12px;padding:6px 10px;color:#ffffff;font-weight:bold">${h}</td>`).join('')}</tr>
+      ${top.map((x, i) => `<tr${i % 2 ? ' style="background:#F5F8FB"' : ''}>${td(`<b>${esc(x.name || x.p)}</b><br><span style="color:#6B7685;font-size:11px">${esc(x.p)}</span>`)}${td(fmtKc(x.e), 'right', true)}${td(fmt(x.t) + ' h', 'right')}${td(fmt(E ? x.e / E * 100 : 0, 1) + ' %', 'right')}${x.wk.map(v => td(v ? fmt(v) : '–', 'right')).join('')}</tr>`).join('')}
+      ${restE ? `<tr>${td(`<span style="color:#6B7685">Ostatní (${rest.length} projektů)</span>`)}${td(fmtKc(restE), 'right')}${td(fmt(rest.reduce((a, x) => a + x.t, 0)) + ' h', 'right')}${td(fmt(E ? restE / E * 100 : 0, 1) + ' %', 'right')}${restW.map(v => td(fmt(v), 'right')).join('')}</tr>` : ''}
+      <tr style="background:#DCE6F2">${td('<b>Celkem</b>')}${td(fmtKc(E), 'right', true)}${td(fmt(H) + ' h', 'right', true)}${td('100 %', 'right')}${totW.map(v => td(fmt(v), 'right', true)).join('')}</tr>
     </table>
+    ${edge.length ? `<p style="${F}font-size:12px;color:#6B7685;margin:8px 0 0">Sloupce ${wks.map(cw).join(', ')} = hodiny v celých týdnech. Dny na přelomu měsíce (${edge.map(fmtD).join(', ')}) jsou jen v celkovém součtu.</p>` : ''}
     <p style="${F}font-size:12px;color:#6B7685;margin:14px 0 0">Zdroj: docházka Support Q × sazby projektů, aplikace Support Q reporting.</p></body></html>`;
-  const text = `Dobrý den,\n\nposílám přehled nákladů Support Q za ${monthName(mk)}.\n\nNáklady celkem: ${fmtKc(E)}\nHodiny: ${fmt(H)} h\n${inv && inv.total != null ? 'Faktura Support Q: ' + fmtKc(inv.total) + '\n' : ''}\nNejvětší projekty:\n${top.map(x => `- ${x.name || x.p} (${x.p}): ${fmtKc(x.e)}`).join('\n')}\n\nKompletní rozpis je v příloze (Excel).`;
+  const text = `Dobrý den,\n\nposílám přehled nákladů Support Q za ${monthName(mk)}.\n\nNáklady celkem: ${fmtKc(E)}\nHodiny: ${fmt(H)} h\n${inv && inv.total != null ? 'Faktura Support Q: ' + fmtKc(inv.total) + '\n' : ''}\nNejvětší projekty:\n${top.map(x => `- ${x.name || x.p} (${x.p}): ${fmtKc(x.e)} · ${wks.map((w, i) => cw(w) + ' ' + fmt(x.wk[i]) + ' h').join(', ')}`).join('\n')}\n\nKompletní rozpis je v příloze (Excel).`;
   const att = { name:`SupportQ_naklady_${mk}.xlsx`, type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: b64bytes(new Uint8Array(monthXlsxBytes(XLSX, mk))) };
   const B = 'sqm' + Date.now().toString(36), A = 'sqn' + Date.now().toString(36), encH = t => '=?UTF-8?B?' + b64utf8(t) + '?=';
   return { subject, html, text: text.replace(/\\n/g, '\n'), eml: [
