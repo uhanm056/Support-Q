@@ -644,7 +644,13 @@ const hcpSum = wk => { const w = (META.hcp && META.hcp[wk]) || {}; const v = Obj
 const hcLegend = () => `<div class="legend">Headcount = počet lidí Support Q v Plané v daném týdnu (operátoři + koordinátoři + projektový manažer + administrativa), ne počet pozic na směnu · h/os = hodiny týdne ÷ headcount · 12h model: Ø ${HC_NORM} h/týden · <span class="tag good">V MODELU</span> ≤ ${HC_WARN} h · <span class="tag warn">PŘESČAS</span> ${HC_WARN}–${HC_CRIT} h · <span class="tag crit">OVĚŘIT</span> &gt; ${HC_CRIT} h</div>`;
 
 /* ===================== 5. Import – detekce a parsování ===================== */
-let XLSXp;
+let XLSXp, XLSXSp;
+const getXLSXStyled = () => XLSXSp ??= new Promise(res => {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
+  s.onload = () => res(window.XLSX && window.XLSX.version ? window.XLSX : null); s.onerror = () => { XLSXSp = null; res(null); };
+  document.head.appendChild(s);
+});
 const getXLSX = () => XLSXp ??= new Promise((res, rej) => {
   const s = document.createElement('script');
   s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -1701,7 +1707,7 @@ function monthXlsxSheets(mk){
   }).sort((a, b) => b.e - a.e);
   const inv = (CFG.invoices || {})[mk], cmp = invoiceCompare(mk);
   const souhrn = [
-    ['Support Q – přehled nákladů', monthName(mk)], [],
+    [`Support Q – přehled nákladů – ${monthName(mk)}`], [],
     ['Náklady celkem (€)', r2(E)], ['Hodiny celkem', r1(H)], ['z toho denní / noční', `${r1(rows.reduce((a, r) => a + r.dh, 0))} / ${r1(rows.reduce((a, r) => a + r.nh, 0))}`],
     ['Dní v datech', `${cov}/${dim}${cov < dim ? ' (neúplný měsíc)' : ''}`], ['Počet projektů', P.length], ['Průměrná sazba (€/h)', H ? r2(E / H) : ''],
     ...(inv && inv.total != null ? [[], ['Faktura Support Q (€)', r2(inv.total)], ['Rozdíl faktura − docházka (€)', r2(inv.total - (cmp ? cmp.appT : E))]] : []),
@@ -1716,21 +1722,56 @@ function monthXlsxSheets(mk){
   return sheets;
 }
 async function exportMonthXlsx(mk){
-  let XLSX; try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; }
+  let XLSX = await getXLSXStyled(); if (!XLSX){ try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; } }
   await store.download(`SupportQ_naklady_${mk}.xlsx`, monthXlsxBytes(XLSX, mk));
 }
 function monthXlsxBytes(XLSX, mk){
   const wb = XLSX.utils.book_new();
-  for (const [name, aoa] of monthXlsxSheets(mk)){
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = (name === 'Souhrn' ? [34, 60] : (aoa[0] || []).map((h, j) => j === 1 ? 44 : j === 0 ? (name.startsWith('Others') ? 44 : 12) : /Objedn/.test(h) ? 20 : 13)).map(w => ({ wch: w }));
-    if (name !== 'Souhrn') ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 2, c: (aoa[0] || []).length - 1 } }) };
-    // formát čísel: € a hodiny
-    const R = XLSX.utils.decode_range(ws['!ref']);
+  const NAVY = '003B7A', SOFT = 'DCE6F2', ZEBRA = 'F5F8FB', LINE = 'D5DCE4', MUT = '6B7685';
+  const thin = { style:'thin', color:{ rgb: LINE } };
+  const st = {
+    title: { font:{ bold:true, sz:16, color:{ rgb: NAVY } } },
+    sub:   { font:{ sz:11, color:{ rgb: MUT } } },
+    head:  { font:{ bold:true, color:{ rgb:'FFFFFF' } }, fill:{ fgColor:{ rgb: NAVY } }, alignment:{ vertical:'center', wrapText:true }, border:{ bottom: thin } },
+    cell:  { border:{ bottom: thin }, alignment:{ vertical:'center' } },
+    total: { font:{ bold:true, color:{ rgb: NAVY } }, fill:{ fgColor:{ rgb: SOFT } }, border:{ top:{ style:'medium', color:{ rgb: NAVY } } } },
+    key:   { font:{ color:{ rgb: MUT } }, border:{ bottom: thin } },
+    big:   { font:{ bold:true, sz:14, color:{ rgb: NAVY } }, border:{ bottom: thin } },
+  };
+  const fmtFor = h => /€/.test(h) ? '#,##0.00 "€"' : /%/.test(h) ? '0.0"%"' : /Sazba/.test(h) ? '0.00' : '#,##0.0';
+  for (const [name, aoa0] of monthXlsxSheets(mk)){
+    let aoa = aoa0, hr = 0;
+    if (name !== 'Souhrn'){   // nadpis nad tabulkou
+      aoa = [[`Support Q – ${name.toLowerCase()} – ${monthName(mk)}`], [`Vytvořeno ${new Date().toLocaleDateString('cs-CZ')} · aplikace Support Q reporting`], [], ...aoa0]; hr = 3;
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa), R = XLSX.utils.decode_range(ws['!ref']);
+    const head = name === 'Souhrn' ? [] : aoa[hr];
     for (let r = 0; r <= R.e.r; r++) for (let c = 0; c <= R.e.c; c++){
-      const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (!cell || typeof cell.v !== 'number') continue;
-      const head = String((aoa[0] || [])[c] || (name === 'Souhrn' ? (aoa[r] || [])[0] : '') || '');
-      cell.z = /€/.test(head) ? '#,##0.00 "€"' : /%/.test(head) ? '0.0' : '#,##0.0';
+      const a = XLSX.utils.encode_cell({ r, c }); let cell = ws[a];
+      if (!cell){ if (name !== 'Souhrn' && r >= hr && r <= R.e.r) { cell = ws[a] = { t:'s', v:'' }; } else continue; }
+      let s0 = {};
+      if (name === 'Souhrn'){
+        if (r === 0) s0 = c === 0 ? st.title : st.sub;
+        else if (cell.v !== '' && cell.v != null) s0 = c === 0 ? st.key : { ...(/Náklady celkem|Faktura/.test(String((aoa[r] || [])[0])) ? st.big : st.cell), alignment:{ horizontal: /Zdroj/.test(String((aoa[r] || [])[0])) ? 'left' : 'right', wrapText:true } };
+        if (typeof cell.v === 'number') cell.z = /€/.test(String((aoa[r] || [])[0])) ? '#,##0.00 "€"' : /Sazba/.test(String((aoa[r] || [])[0])) ? '0.00' : /Počet/.test(String((aoa[r] || [])[0])) ? '0' : '#,##0.0';
+      } else if (r === 0) s0 = st.title;
+      else if (r === 1) s0 = st.sub;
+      else if (r === hr) s0 = { ...st.head, alignment:{ ...st.head.alignment, horizontal: c >= 2 && !/Objedn|Položka/.test(String(cell.v)) ? 'right' : 'left' } };
+      else if (r > hr){
+        const isTot = String((aoa[r] || [])[0]).toUpperCase() === 'CELKEM';
+        s0 = isTot ? st.total : { ...st.cell, ...((r - hr) % 2 === 0 ? { fill:{ fgColor:{ rgb: ZEBRA } } } : {}) };
+        if (typeof cell.v === 'number'){ cell.z = fmtFor(String(head[c] || '')); s0 = { ...s0, alignment:{ horizontal:'right', vertical:'center' } }; }
+        if (c === 0 && !isTot) s0 = { ...s0, font:{ bold:true } };
+        if (/Rozdíl/.test(String(head[c] || '')) && typeof cell.v === 'number' && Math.abs(cell.v) >= 1) s0 = { ...s0, font:{ bold:true, color:{ rgb: cell.v > 0 ? 'D24842' : '1A9963' } } };
+      }
+      cell.s = s0;
+    }
+    ws['!cols'] = (name === 'Souhrn' ? [32, 46] : (head || []).map((h, j) => j === 1 ? 44 : j === 0 ? (name.startsWith('Others') ? 44 : 12) : /Objedn/.test(h) ? 18 : /h$/.test(h) && /CW/.test(h) ? 9 : 14)).map(w => ({ wch: w }));
+    if (name === 'Souhrn') ws['!merges'] = [{ s:{ r:0, c:0 }, e:{ r:0, c:1 } }];
+    if (name !== 'Souhrn'){
+      ws['!rows'] = []; ws['!rows'][hr] = { hpt: 32 };
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: hr, c: 0 }, e: { r: aoa.length - 2, c: (head || []).length - 1 } }) };
+      ws['!merges'] = [{ s:{ r:0, c:0 }, e:{ r:0, c: Math.max(3, (head || []).length - 1) } }];
     }
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
   }
@@ -1738,7 +1779,7 @@ function monthXlsxBytes(XLSX, mk){
 }
 // E-mail (.eml, otevře se v Outlooku jako rozepsaný) s přehledem měsíce v těle a Excelem v příloze
 async function monthEml(mk){
-  const XLSX = await getXLSX();
+  const XLSX = (await getXLSXStyled()) || (await getXLSX());
   const rows = allRows().filter(r => r.d.startsWith(mk)), E = costRows(rows), H = rows.reduce((a, r) => a + r.t, 0);
   const cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk), inv = (CFG.invoices || {})[mk], cmp = invoiceCompare(mk);
   const P = [...new Set(rows.map(r => r.p))].map(p => { const pr = rows.filter(r => r.p === p); return { p, name: pname(p), e: costRows(pr), t: pr.reduce((a, r) => a + r.t, 0) }; }).sort((a, b) => b.e - a.e);
