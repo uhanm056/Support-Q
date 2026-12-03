@@ -239,7 +239,7 @@ details summary{cursor:pointer;font-weight:600;margin:.25rem 0}
   </section>
 
   <section data-view="prehled">
-    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn secondary sm" id="exportMonth">Export měsíce (CSV)</button></div></div>
+    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn sm" id="exportMonthXlsx">⬇️ Export do Excelu</button><button class="btn secondary sm" id="exportMonth">CSV</button></div></div>
     <div class="chips" id="monthChips"></div>
     <div id="prehledBody"></div>
   </section>
@@ -1688,6 +1688,51 @@ function xlsxBytes(XLSX, r){
   }
   return XLSX.write(wb, { type:'array', bookType:'xlsx' });
 }
+// Přehled měsíce do Excelu (pro kolegy): souhrn, projekty s náklady a podílem, hodiny po týdnech, fakturace SQ
+function monthXlsxSheets(mk){
+  const rows = allRows().filter(r => r.d.startsWith(mk)), cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk);
+  const E = costRows(rows), H = rows.reduce((a, r) => a + r.t, 0), r2 = v => Math.round(v * 100) / 100, r1 = v => Math.round(v * 10) / 10;
+  const wks = [...new Set(rows.map(r => isoWeek(r.d)))].sort();
+  const P = [...new Set(rows.map(r => r.p))].map(p => {
+    const pr = rows.filter(r => r.p === p), e = costRows(pr), t = pr.reduce((a, r) => a + r.t, 0);
+    const ords = [...new Set(pr.flatMap(r => orderFor(p, r.d).map(o => o.po)))];
+    return { p, name: pname(p), e, t, dh: pr.reduce((a, r) => a + r.dh, 0), nh: pr.reduce((a, r) => a + r.nh, 0), rate: t ? e / t : 0, ords,
+      wk: wks.map(w => { const ds = new Set(weekDates(w)); return pr.filter(r => ds.has(r.d)).reduce((a, r) => a + r.t, 0); }) };
+  }).sort((a, b) => b.e - a.e);
+  const inv = (CFG.invoices || {})[mk], cmp = invoiceCompare(mk);
+  const souhrn = [
+    ['Support Q – přehled nákladů', monthName(mk)], [],
+    ['Náklady celkem (€)', r2(E)], ['Hodiny celkem', r1(H)], ['z toho denní / noční', `${r1(rows.reduce((a, r) => a + r.dh, 0))} / ${r1(rows.reduce((a, r) => a + r.nh, 0))}`],
+    ['Dní v datech', `${cov}/${dim}${cov < dim ? ' (neúplný měsíc)' : ''}`], ['Počet projektů', P.length], ['Průměrná sazba (€/h)', H ? r2(E / H) : ''],
+    ...(inv && inv.total != null ? [[], ['Faktura Support Q (€)', r2(inv.total)], ['Rozdíl faktura − docházka (€)', r2(inv.total - (cmp ? cmp.appT : E))]] : []),
+    [], ['Zdroj', 'Docházka Support Q × sazby projektů (aplikace Support Q reporting)'], ['Vytvořeno', new Date().toLocaleString('cs-CZ')],
+  ];
+  const projekty = [['Projekt', 'Popis', 'Náklady (€)', 'Hodiny', 'Denní h', 'Noční h', 'Podíl na nákladech (%)', 'Sazba (€/h)', 'Objednávka (PO)', ...wks.map(w => cw(w) + ' h')]]
+    .concat(P.map(x => [x.p, x.name, r2(x.e), r1(x.t), r1(x.dh), r1(x.nh), E ? r1(x.e / E * 100) : 0, r2(x.rate), x.ords.join(', ') || 'bez PO', ...x.wk.map(r1)]))
+    .concat([['CELKEM', '', r2(E), r1(H), r1(P.reduce((a, x) => a + x.dh, 0)), r1(P.reduce((a, x) => a + x.nh, 0)), 100, H ? r2(E / H) : '', '', ...wks.map((w, i) => r1(P.reduce((a, x) => a + x.wk[i], 0)))]]);
+  const sheets = [['Souhrn', souhrn], ['Projekty', projekty]];
+  if (cmp) sheets.push(['Faktura vs docházka', [['Projekt', 'Popis', 'Docházka (€)', 'Faktura SQ (€)', 'Rozdíl (€)']].concat(cmp.rows.map(x => [x.c, pname(x.c), r2(x.app), r2(x.inv), r2(x.d)])).concat([['CELKEM', '', r2(cmp.appT), r2(cmp.invT), r2(cmp.invT - cmp.appT)]])]);
+  if (inv && inv.others) sheets.push(['Others CZ19016', [['Položka', 'Náklady (€)']].concat(asArr(inv.others).sort((a, b) => b.amount - a.amount).map(x => [x.label, r2(x.amount)])).concat([['CELKEM', r2(asArr(inv.others).reduce((a, x) => a + x.amount, 0))]])]);
+  return sheets;
+}
+async function exportMonthXlsx(mk){
+  let XLSX; try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; }
+  const wb = XLSX.utils.book_new();
+  for (const [name, aoa] of monthXlsxSheets(mk)){
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = (name === 'Souhrn' ? [34, 60] : (aoa[0] || []).map((h, j) => j === 1 ? 44 : j === 0 ? (name.startsWith('Others') ? 44 : 12) : /Objedn/.test(h) ? 20 : 13)).map(w => ({ wch: w }));
+    if (name !== 'Souhrn') ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 2, c: (aoa[0] || []).length - 1 } }) };
+    // formát čísel: € a hodiny
+    const R = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = 0; r <= R.e.r; r++) for (let c = 0; c <= R.e.c; c++){
+      const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (!cell || typeof cell.v !== 'number') continue;
+      const head = String((aoa[0] || [])[c] || (name === 'Souhrn' ? (aoa[r] || [])[0] : '') || '');
+      cell.z = /€/.test(head) ? '#,##0.00 "€"' : /%/.test(head) ? '0.0' : '#,##0.0';
+    }
+    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+  }
+  await store.download(`SupportQ_naklady_${mk}.xlsx`, XLSX.write(wb, { type:'array', bookType:'xlsx' }));
+}
 async function exportReportXlsx(r){
   let XLSX; try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; }
   const out = xlsxBytes(XLSX, r);
@@ -2053,7 +2098,7 @@ $('themeBtn').addEventListener('click', () => {
 try { const th = localStorage.getItem('sq.theme'); if (th) document.documentElement.dataset.theme = th; } catch(e){}
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#backupBtn');
+  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#exportMonthXlsx,#backupBtn');
   if (!t) return;
   if (t.id === 'demoDel'){
     if (t.dataset.confirm !== '1'){ t.dataset.confirm = '1'; t.textContent = 'Opravdu smazat ukázková data?'; return; }
@@ -2129,6 +2174,7 @@ document.addEventListener('click', async e => {
   else if (t.id === 'saveOrder'){ await saveOrderForm(); }
   else if (t.id === 'cancelOrder'){ UI.editOrder = null; renderBudget(); }
   else if (t.id === 'exportMonth'){ exportMonthCsv(); }
+  else if (t.id === 'exportMonthXlsx'){ exportMonthXlsx(UI.month); }
   else if (t.id === 'backupBtn'){ store.download(`SupportQ_zaloha_${new Date().toISOString().slice(0,10)}.json`, JSON.stringify({ meta: META, rows: ROWS }, null, 1)); }
 });
 let hcTimer = null, hcSaving = Promise.resolve();
