@@ -239,7 +239,7 @@ details summary{cursor:pointer;font-weight:600;margin:.25rem 0}
   </section>
 
   <section data-view="prehled">
-    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn sm" id="exportMonthXlsx">⬇️ Export do Excelu</button><button class="btn secondary sm" id="exportMonth">CSV</button></div></div>
+    <div class="head"><h1>Přehled měsíce</h1><div class="row"><button class="btn sm" id="exportMonthEml">✉️ Poslat e-mailem</button><button class="btn secondary sm" id="exportMonthXlsx">⬇️ Excel</button><button class="btn secondary sm" id="exportMonth">CSV</button></div></div>
     <div class="chips" id="monthChips"></div>
     <div id="prehledBody"></div>
   </section>
@@ -1717,6 +1717,9 @@ function monthXlsxSheets(mk){
 }
 async function exportMonthXlsx(mk){
   let XLSX; try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; }
+  await store.download(`SupportQ_naklady_${mk}.xlsx`, monthXlsxBytes(XLSX, mk));
+}
+function monthXlsxBytes(XLSX, mk){
   const wb = XLSX.utils.book_new();
   for (const [name, aoa] of monthXlsxSheets(mk)){
     const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -1731,7 +1734,48 @@ async function exportMonthXlsx(mk){
     }
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
   }
-  await store.download(`SupportQ_naklady_${mk}.xlsx`, XLSX.write(wb, { type:'array', bookType:'xlsx' }));
+  return XLSX.write(wb, { type:'array', bookType:'xlsx' });
+}
+// E-mail (.eml, otevře se v Outlooku jako rozepsaný) s přehledem měsíce v těle a Excelem v příloze
+async function monthEml(mk){
+  const XLSX = await getXLSX();
+  const rows = allRows().filter(r => r.d.startsWith(mk)), E = costRows(rows), H = rows.reduce((a, r) => a + r.t, 0);
+  const cov = META.cov.filter(d => d.startsWith(mk)).length, dim = daysInMonth(mk), inv = (CFG.invoices || {})[mk], cmp = invoiceCompare(mk);
+  const P = [...new Set(rows.map(r => r.p))].map(p => { const pr = rows.filter(r => r.p === p); return { p, name: pname(p), e: costRows(pr), t: pr.reduce((a, r) => a + r.t, 0) }; }).sort((a, b) => b.e - a.e);
+  const top = P.slice(0, 10), restE = P.slice(10).reduce((a, x) => a + x.e, 0);
+  const subject = `Support Q – náklady ${monthName(mk)}`;
+  const F = 'font-family:Segoe UI,Arial,sans-serif;', td = (t, al, b) => `<td align="${al || 'left'}" style="${F}font-size:13px;padding:5px 10px;border-bottom:1px solid #E3E7EC;${b ? 'font-weight:bold;' : ''}">${t}</td>`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:16px;background:#ffffff">
+    <p style="${F}font-size:14px;margin:0 0 12px">Dobrý den,</p>
+    <p style="${F}font-size:14px;margin:0 0 14px">posílám přehled nákladů Support Q za <b>${monthName(mk)}</b>. Kompletní rozpis je v příloze (Excel).</p>
+    <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-bottom:14px">
+      <tr>${td('Náklady celkem')}${td('<span style="font-size:16px;color:#003B7A">' + fmtKc(E) + '</span>', 'right', true)}</tr>
+      <tr>${td('Hodiny')}${td(fmt(H) + ' h', 'right')}</tr>
+      <tr>${td('Dní v datech')}${td(`${cov}/${dim}${cov < dim ? ' (neúplný měsíc)' : ''}`, 'right')}</tr>
+      ${inv && inv.total != null ? `<tr>${td('Faktura Support Q')}${td(fmtKc(inv.total), 'right', true)}</tr><tr>${td('Kontrola faktura × docházka')}${td(cmp && Math.abs(cmp.invT - cmp.appT) < 1 ? '<span style="color:#1A9963">✓ sedí</span>' : sgn(inv.total - (cmp ? cmp.appT : E)), 'right')}</tr>` : ''}
+    </table>
+    <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E3E7EC;min-width:520px">
+      <tr style="background:#DCE6F2">${td('<b>Projekt</b>')}${td('<b>Náklady</b>', 'right')}${td('<b>Hodiny</b>', 'right')}${td('<b>Podíl</b>', 'right')}</tr>
+      ${top.map(x => `<tr>${td(`<b>${esc(x.name || x.p)}</b><br><span style="color:#6B7685;font-size:11px">${esc(x.p)}</span>`)}${td(fmtKc(x.e), 'right', true)}${td(fmt(x.t) + ' h', 'right')}${td(fmt(E ? x.e / E * 100 : 0, 1) + ' %', 'right')}</tr>`).join('')}
+      ${restE ? `<tr>${td(`<span style="color:#6B7685">Ostatní (${P.length - 10} projektů)</span>`)}${td(fmtKc(restE), 'right')}${td('')}${td(fmt(E ? restE / E * 100 : 0, 1) + ' %', 'right')}</tr>` : ''}
+      <tr style="background:#F2F5F9">${td('<b>Celkem</b>')}${td(fmtKc(E), 'right', true)}${td(fmt(H) + ' h', 'right', true)}${td('100 %', 'right')}</tr>
+    </table>
+    <p style="${F}font-size:12px;color:#6B7685;margin:14px 0 0">Zdroj: docházka Support Q × sazby projektů, aplikace Support Q reporting.</p></body></html>`;
+  const text = `Dobrý den,\n\nposílám přehled nákladů Support Q za ${monthName(mk)}.\n\nNáklady celkem: ${fmtKc(E)}\nHodiny: ${fmt(H)} h\n${inv && inv.total != null ? 'Faktura Support Q: ' + fmtKc(inv.total) + '\n' : ''}\nNejvětší projekty:\n${top.map(x => `- ${x.name || x.p} (${x.p}): ${fmtKc(x.e)}`).join('\n')}\n\nKompletní rozpis je v příloze (Excel).`;
+  const att = { name:`SupportQ_naklady_${mk}.xlsx`, type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: b64bytes(new Uint8Array(monthXlsxBytes(XLSX, mk))) };
+  const B = 'sqm' + Date.now().toString(36), A = 'sqn' + Date.now().toString(36), encH = t => '=?UTF-8?B?' + b64utf8(t) + '?=';
+  return { subject, eml: [
+    'To: ', `Subject: ${encH(subject)}`, 'X-Unsent: 1', 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${B}"`, '',
+    `--${B}`, `Content-Type: multipart/alternative; boundary="${A}"`, '',
+    `--${A}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64utf8(text)),
+    `--${A}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64utf8(html)),
+    `--${A}--`, '',
+    `--${B}`, `Content-Type: ${att.type}; name="${att.name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${att.name}"`, '', wrap76(att.data),
+    `--${B}--`, '' ].join('\r\n') };
+}
+async function exportMonthEml(mk){
+  try { const m = await monthEml(mk); await store.download(`SupportQ_naklady_${mk}.eml`, m.eml); toast('E-mail připraven – otevři soubor .eml v Outlooku, doplň adresu a odešli'); }
+  catch(e){ toast('E-mail se nepodařilo připravit: ' + (e.message || e)); }
 }
 async function exportReportXlsx(r){
   let XLSX; try { XLSX = await getXLSX(); } catch(e){ toast(e.message + ' Použij CSV.'); return; }
@@ -2098,7 +2142,7 @@ $('themeBtn').addEventListener('click', () => {
 try { const th = localStorage.getItem('sq.theme'); if (th) document.documentElement.dataset.theme = th; } catch(e){}
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#exportMonthXlsx,#backupBtn');
+  const t = e.target.closest('#demoDel,[data-twk],#reportBtn,#reportClose,#reportCopy,#reportCopyHtml,#reportEml,#reportXlsx,#reportCsv,[data-hccopy],[data-month],[data-week],[data-sort],[data-commit],[data-drop],[data-edit],[data-del],[data-delmonth],[data-neworder],#newOrderBtn,#saveOrder,#cancelOrder,#exportMonth,#exportMonthXlsx,#exportMonthEml,#backupBtn');
   if (!t) return;
   if (t.id === 'demoDel'){
     if (t.dataset.confirm !== '1'){ t.dataset.confirm = '1'; t.textContent = 'Opravdu smazat ukázková data?'; return; }
@@ -2175,6 +2219,7 @@ document.addEventListener('click', async e => {
   else if (t.id === 'cancelOrder'){ UI.editOrder = null; renderBudget(); }
   else if (t.id === 'exportMonth'){ exportMonthCsv(); }
   else if (t.id === 'exportMonthXlsx'){ exportMonthXlsx(UI.month); }
+  else if (t.id === 'exportMonthEml'){ exportMonthEml(UI.month); }
   else if (t.id === 'backupBtn'){ store.download(`SupportQ_zaloha_${new Date().toISOString().slice(0,10)}.json`, JSON.stringify({ meta: META, rows: ROWS }, null, 1)); }
 });
 let hcTimer = null, hcSaving = Promise.resolve();
